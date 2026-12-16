@@ -1,5 +1,6 @@
 from datetime import datetime
 
+from app.database import Base
 from geoalchemy2 import Geometry
 from sqlalchemy import (
     Boolean,
@@ -11,8 +12,6 @@ from sqlalchemy import (
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
-
-from app.database import Base
 
 
 class HazardReport(Base):

@@ -1,21 +1,22 @@
-import os
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
-import math
 import copy
+import math
+import os
 import random
 from contextlib import asynccontextmanager
-from typing import Annotated, Any, Optional
-import httpx
-from fastapi import Depends, FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, StringConstraints
-from sqlalchemy import text
-from sqlalchemy.orm import Session
+from typing import Annotated, Any
 
+import httpx
+from app.ai_service import evaluate_route_safety
 from app.database import Base, engine, get_db
 from app.models import HazardReport
-from app.ai_service import evaluate_route_safety
+from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, StringConstraints
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 
 @asynccontextmanager
@@ -24,7 +25,7 @@ async def lifespan(app: FastAPI):
         with engine.begin() as connection:
             connection.execute(text("CREATE EXTENSION IF NOT EXISTS postgis"))
         Base.metadata.create_all(bind=engine)
-    except Exception as e:
+    except (SQLAlchemyError, OSError) as e:
         print(f"CRITICAL: Database initialization skipped (DB may be offline): {e}")
     yield
 
@@ -63,8 +64,8 @@ class RouteEvaluateRequest(BaseModel):
 
 
 class NavQuery(BaseModel):
-    origin_name: Optional[str] = "Current Location"
-    destination_name: Optional[str] = "Destination"
+    origin_name: str | None = "Current Location"
+    destination_name: str | None = "Destination"
     origin_coords: Any = None
     destination_coords: Any = None
 
@@ -72,6 +73,9 @@ class NavQuery(BaseModel):
 class CorridorRequest(BaseModel):
     origin_coords: Any
     destination_coords: Any
+
+
+DbSession = Annotated[Session, Depends(get_db)]
 
 
 def serialize_report(report: HazardReport):
@@ -163,7 +167,7 @@ async def fetch_corridor_infrastructure(min_lat: float, min_lng: float, max_lat:
                     break
                 else:
                     print(f"LOG: Overpass ({url}) returned status code {resp.status_code}")
-        except Exception as e:
+        except (httpx.HTTPError, ValueError, KeyError) as e:
             print(f"LOG: Overpass ({url}) query failed: {type(e).__name__} - {e}")
 
     return safe_zones
@@ -176,11 +180,11 @@ def health():
 
 @app.get("/api/reports")
 @app.get("/reports")
-def get_reports(db: Session = Depends(get_db)):
+def get_reports(db: DbSession):
     try:
         reports = db.query(HazardReport).order_by(HazardReport.created_at.desc()).limit(100).all()
         return [serialize_report(r) for r in reports]
-    except Exception as e:
+    except SQLAlchemyError as e:
         print(f"LOG: get_reports query failed: {e}")
         return []
 
@@ -192,7 +196,7 @@ def get_zones():
 
 @app.post("/api/reports")
 @app.post("/reports")
-def create_report(report: IncidentCreate, db: Session = Depends(get_db)):
+def create_report(report: IncidentCreate, db: DbSession):
     new_id = int(math.fabs(hash(f"{report.latitude}{report.longitude}{report.category}")) % 10000)
     try:
         db_report = HazardReport(
@@ -206,7 +210,7 @@ def create_report(report: IncidentCreate, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(db_report)
         new_id = db_report.id
-    except Exception as e:
+    except SQLAlchemyError as e:
         print(f"LOG: Saved report in-memory fallback: {e}")
 
     # Return the polygon immediately so the frontend can draw it right away
@@ -236,7 +240,7 @@ def remove_spikes(path: list[list[float]]) -> list[list[float]]:
     return cleaned
 
 @app.post("/api/plan-routes")
-async def plan_routes(query: NavQuery, db: Session = Depends(get_db)):
+async def plan_routes(query: NavQuery, db: DbSession):
     start_lat, start_lng = extract_lat_lng(query.origin_coords)
     end_lat, end_lng = extract_lat_lng(query.destination_coords)
 
@@ -264,7 +268,7 @@ async def plan_routes(query: NavQuery, db: Session = Depends(get_db)):
                 "title": r.category.replace('_', ' ').title(),
                 "description": r.description
             })
-    except Exception as e:
+    except SQLAlchemyError as e:
         print(f"LOG: PostGIS DB query failed: {e}")
 
     corridor_safe_nodes = await fetch_corridor_infrastructure(min_lat, min_lng, max_lat, max_lng)
@@ -323,8 +327,8 @@ async def plan_routes(query: NavQuery, db: Session = Depends(get_db)):
                 if resp.status_code == 200:
                     for idx, r in enumerate(resp.json().get("routes", [])):
                         add_osrm_route(r, road_class=r_class if idx == 0 else "secondary")
-            except Exception:
-                pass
+            except (httpx.HTTPError, ValueError, KeyError) as e:
+                print(f"LOG: OSRM ({prof}) query failed: {e}")
 
         # Multi-point perpendicular offsets to guarantee 3 distinct residential corridors
         if len(candidates) < 3:
@@ -358,8 +362,8 @@ async def plan_routes(query: NavQuery, db: Session = Depends(get_db)):
                     if d_resp.status_code == 200:
                         for r in d_resp.json().get("routes", []):
                             add_osrm_route(r, road_class=r_class)
-                except Exception:
-                    pass
+                except (httpx.HTTPError, ValueError, KeyError) as e:
+                    print(f"LOG: OSRM detour query failed: {e}")
 
     if not candidates:
         fallback_path = [[start_lat, start_lng], [end_lat, end_lng]]
@@ -482,7 +486,8 @@ async def plan_routes(query: NavQuery, db: Session = Depends(get_db)):
                 ],
             )
             summary_text = ai_eval.get("summary") or fallback_summary
-        except Exception:
+        except (ValueError, TypeError, KeyError, RuntimeError) as e:
+            print(f"LOG: AI summary evaluation fallback: {e}")
             summary_text = fallback_summary
 
         candidate["risk"] = "Lower Risk" if candidate["score"] >= 80 else ("Moderate Risk" if candidate["score"] >= 68 else "Caution Advised")
@@ -509,7 +514,7 @@ async def plan_routes(query: NavQuery, db: Session = Depends(get_db)):
     }
 
 @app.post("/api/corridor-zones")
-async def get_corridor_zones(query: CorridorRequest, db: Session = Depends(get_db)):
+async def get_corridor_zones(query: CorridorRequest, db: DbSession):
     start = extract_lat_lng(query.origin_coords)
     end = extract_lat_lng(query.destination_coords)
 
@@ -533,7 +538,7 @@ async def get_corridor_zones(query: CorridorRequest, db: Session = Depends(get_d
                 "title": h.category.replace("_", " ").title(),
                 "description": h.description,
             })
-    except Exception as e:
+    except SQLAlchemyError as e:
         print(f"LOG: PostGIS corridor hazard query failed: {e}")
 
     safe_nodes = await fetch_corridor_infrastructure(min_lat, min_lng, max_lat, max_lng)
@@ -552,7 +557,7 @@ if os.path.exists(static_dir):
     @app.get("/{full_path:path}")
     async def serve_frontend(full_path: str):
         # Do not intercept API or docs routes
-        if full_path.startswith("api/") or full_path.startswith("reports") or full_path in ["health", "docs", "openapi.json"]:
+        if full_path.startswith(("api/", "reports")) or full_path in ["health", "docs", "openapi.json"]:
             raise HTTPException(status_code=404, detail="Endpoint not found")
         
         index_file = os.path.join(static_dir, "index.html")

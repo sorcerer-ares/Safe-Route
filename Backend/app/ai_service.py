@@ -1,8 +1,10 @@
-import os
 import json
-from pydantic import BaseModel, Field
+import os
+
 from google import genai
-from google.genai import types
+from google.genai import errors, types
+from pydantic import BaseModel, Field
+
 
 # Pydantic schema for structured JSON output
 class RouteSafetyAssessment(BaseModel):
@@ -29,7 +31,7 @@ def evaluate_route_safety(origin: str, destination: str, nearby_hazards: list[st
 
     try:
         client = genai.Client(api_key=api_key)
-    except Exception as init_err:
+    except (ValueError, RuntimeError, OSError) as init_err:
         print(f"\n❌ [GEMINI CLIENT INIT FAILED]: {init_err}\n")
         return fallback_response
 
@@ -59,7 +61,7 @@ def evaluate_route_safety(origin: str, destination: str, nearby_hazards: list[st
             data = json.loads(response.text)
             print(f"\n✅ [GEMINI SUCCESS]: Live safety evaluation generated using {model_name}!")
             return data
-        except Exception as e:
+        except (errors.APIError, ValueError, TypeError, json.JSONDecodeError, OSError) as e:
             print(f"\n⚠️ [{model_name} FAILED]: {type(e).__name__} - {e}")
             continue
 
