@@ -5,3 +5,4 @@ psycopg[binary]
 geoalchemy2
 httpx
 google-genai
+pytest

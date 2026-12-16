@@ -11,12 +11,7 @@ import {
   X,
   User,
   Home,
-  Map as MapIcon,
-  Bell,
-  MoreHorizontal,
   Crosshair,
-  Layers,
-  CheckCircle2,
   Lightbulb,
   Radio,
   Info
@@ -148,20 +143,17 @@ export default function App() {
   // Dynamic GPS & Destination states
   const [userCoords, setUserCoords] = useState([28.5635, 77.2450]);
   const [destCoords, setDestCoords] = useState(null);
-  const [origin, setOrigin] = useState('(Demo User Location)');
+  const [origin] = useState('(Demo User Location)');
   const [destination, setDestination] = useState('Tap on Map or Select');
   const [isPickingDest, setIsPickingDest] = useState(false);
 
   // Modals & Reporting
   const [reportModal, setReportModal] = useState(false);
-  const [hazardText, setHazardText] = useState('');
   const [hazardLoc, setHazardLoc] = useState(null);
   const [isReportingMode, setIsReportingMode] = useState(false);
-  const [sosActive, setSosActive] = useState(false);
-  const [reports, setReports] = useState([]);
+  const [_sosActive, setSosActive] = useState(false);
+  const [_reports, setReports] = useState([]);
   const [zones, setZones] = useState([]);
-  const [reportError, setReportError] = useState('');
-  const [reportSubmitting, setReportSubmitting] = useState(false);
   
   // Corridors & Routing State
   const [corridorZones, setCorridorZones] = useState([]);
@@ -266,11 +258,6 @@ const showToast = (title, message, type = 'emerald') => {
 
     return () => clearInterval(interval);
   }, [navState, routePath, isSimPaused]);
-  const selectPresetDestination = (name, coords) => {
-    setDestination(name);
-    setDestCoords(coords);
-    setIsPickingDest(false);
-  };
 
   const handleFindSafeRoute = async () => {
     if (!destCoords) return;
@@ -372,7 +359,7 @@ const showToast = (title, message, type = 'emerald') => {
       } else {
         setCorridorZones((prev) => [...prev, fallbackZone]);
       }
-    } catch (err) {
+    } catch {
       setCorridorZones((prev) => [...prev, fallbackZone]);
     } finally {
       setIsSubmittingReport(false);

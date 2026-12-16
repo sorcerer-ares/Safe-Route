@@ -1,0 +1,43 @@
+name: Code Tests
+
+on:
+  workflow_call:
+
+jobs:
+  test-and-build:
+    name: Backend Tests & Frontend Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: Backend/requirements.txt
+
+      - name: Install Backend dependencies
+        working-directory: Backend
+        run: pip install --no-cache-dir -r requirements.txt
+
+      - name: Run Backend pytest suite
+        env:
+          PYTHONPATH: Backend
+        run: pytest Backend/tests -v
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v6
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: Frontend/package-lock.json
+
+      - name: Install Frontend dependencies
+        working-directory: Frontend
+        run: npm ci
+
+      - name: Verify Frontend production build
+        working-directory: Frontend
+        run: npm run build

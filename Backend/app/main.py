@@ -5,12 +5,11 @@ import math
 import copy
 import random
 from contextlib import asynccontextmanager
-from typing import Annotated, Any, List, Optional
+from typing import Annotated, Any, Optional
 import httpx
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from geoalchemy2.elements import WKTElement
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, StringConstraints
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -145,7 +144,7 @@ async def fetch_corridor_infrastructure(min_lat: float, min_lng: float, max_lat:
     ]
     for url in overpass_urls:
         try:
-            async with httpx.AsyncClient(timeout=15.0, headers=headers) as client:
+            async with httpx.AsyncClient(timeout=3.5, headers=headers) as client:
                 resp = await client.post(url, data={"data": overpass_query})
                 if resp.status_code == 200:
                     elements = resp.json().get("elements", [])
@@ -173,6 +172,22 @@ async def fetch_corridor_infrastructure(min_lat: float, min_lng: float, max_lat:
 @app.get("/health")
 def health():
     return {"status": "ok"}
+
+
+@app.get("/api/reports")
+@app.get("/reports")
+def get_reports(db: Session = Depends(get_db)):
+    try:
+        reports = db.query(HazardReport).order_by(HazardReport.created_at.desc()).limit(100).all()
+        return [serialize_report(r) for r in reports]
+    except Exception as e:
+        print(f"LOG: get_reports query failed: {e}")
+        return []
+
+
+@app.get("/api/zones")
+def get_zones():
+    return []
 
 
 @app.post("/api/reports")

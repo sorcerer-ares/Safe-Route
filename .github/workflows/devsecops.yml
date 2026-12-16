@@ -1,0 +1,60 @@
+name: SafeRoute CI/CD Pipeline
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: saferoute-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  prep:
+    name: Prepare Release Metadata
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.image_tag }}
+    steps:
+      - id: meta
+        run: echo "image_tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+  code-quality:
+    name: Code Quality & Lint
+    uses: ./.github/workflows/code-quality.yml
+
+  code-tests:
+    name: Unit Tests & Production Build
+    uses: ./.github/workflows/code-tests.yml
+
+  secret-scanning:
+    name: Secret Scanning
+    uses: ./.github/workflows/secret-scanning.yml
+
+  dependency-scan:
+    name: Dependency Vulnerability Audit
+    uses: ./.github/workflows/dependency-scan.yml
+
+  docker-scans:
+    name: Container Lint, Build & Scan
+    uses: ./.github/workflows/docker-scans.yml
+
+  deploy:
+    name: Push Image & Deploy to Beanstalk
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs:
+      - prep
+      - code-quality
+      - code-tests
+      - secret-scanning
+      - dependency-scan
+      - docker-scans
+    uses: ./.github/workflows/deploy-beanstalk.yml
+    with:
+      image_tag: ${{ needs.prep.outputs.image_tag }}
+    secrets: inherit

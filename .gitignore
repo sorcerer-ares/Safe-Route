@@ -1,4 +1,4 @@
-
+# Environment & Secrets
 .env
 .env.*
 *.pem
@@ -14,12 +14,27 @@ __pycache__/
 env/
 venv/
 *.sqlite3
+.pytest_cache/
+.coverage
+htmlcov/
 
 # Node / JS
 node_modules/
 dist/
 build/
 .npm/
+.eslintcache
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
+crash.log
+
+# Deploy packages
+*.zip
+deploy.zip
 
 # OS & Editor
 .DS_Store

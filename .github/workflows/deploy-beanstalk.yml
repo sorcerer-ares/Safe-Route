@@ -1,0 +1,62 @@
+name: Deploy to Elastic Beanstalk
+
+on:
+  workflow_call:
+    inputs:
+      image_tag:
+        description: Immutable Docker image tag (e.g. sha-abc1234)
+        required: true
+        type: string
+
+env:
+  DOCKER_IMAGE: vlawliet/saferoute-app
+  AWS_REGION: ap-south-1
+  EB_APP_NAME: Safe-Route
+  EB_ENV_NAME: Safe-Route-env-2
+
+jobs:
+  push-and-deploy:
+    name: Docker Hub Push & AWS Beanstalk Deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          tags: |
+            ${{ env.DOCKER_IMAGE }}:${{ inputs.image_tag }}
+            ${{ env.DOCKER_IMAGE }}:latest
+
+      - name: Inject immutable image tag into Beanstalk compose file
+        run: |
+          sed -i "s|${{ env.DOCKER_IMAGE }}:latest|${{ env.DOCKER_IMAGE }}:${{ inputs.image_tag }}|g" beanstalk/docker-compose.yml
+          cat beanstalk/docker-compose.yml
+          zip -j deploy.zip beanstalk/docker-compose.yml
+
+      - name: Deploy bundle to AWS Elastic Beanstalk
+        uses: einaregilsson/beanstalk-deploy@v22
+        with:
+          aws_access_key: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws_secret_key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          application_name: ${{ env.EB_APP_NAME }}
+          environment_name: ${{ env.EB_ENV_NAME }}
+          region: ${{ env.AWS_REGION }}
+          version_label: "git-${{ inputs.image_tag }}"
+          deployment_package: deploy.zip
+          wait_for_deployment: true
